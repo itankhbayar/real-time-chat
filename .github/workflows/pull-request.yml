@@ -1,0 +1,65 @@
+# Validates every pull request targeting main.
+# Does not deploy.
+
+name: Pull Request CI
+
+on:
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+concurrency:
+  group: pr-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Prisma generate (postinstall) — no live DB required in CI
+  DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci?schema=public
+  DIRECT_URL: postgresql://ci:ci@127.0.0.1:5432/ci?schema=public
+  NODE_ENV: test
+  # Harmless defaults if any package imports env at load time
+  REDIS_URL: redis://127.0.0.1:6379
+  JWT_ACCESS_SECRET: test-access-secret-min-32-characters!!
+  JWT_REFRESH_SECRET: test-refresh-secret-min-32-characters!
+  COOKIE_SECURE: "false"
+  COOKIE_SAME_SITE: lax
+  LOG_LEVEL: silent
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  validate:
+    name: Lint · Typecheck · Test · Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build

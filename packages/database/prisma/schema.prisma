@@ -1,0 +1,104 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  /// Pooled URL for the app runtime (Neon pooler / PgBouncer).
+  url       = env("DATABASE_URL")
+  /// Direct (non-pooled) URL for `prisma migrate deploy`. Set equal to DATABASE_URL locally.
+  directUrl = env("DIRECT_URL")
+}
+
+enum ConversationType {
+  DIRECT
+  GROUP
+}
+
+/// Application user. Password is bcrypt-hashed; never expose in API responses.
+model User {
+  id        String   @id @default(cuid())
+  name      String
+  email     String   @unique
+  password  String
+  /// Avatar URL or storage key. File upload lands in a later phase.
+  avatar    String?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  refreshTokens         RefreshToken[]
+  conversationMembers   ConversationMember[]
+  messages              Message[]            @relation("MessageSender")
+
+  @@index([name])
+  @@map("users")
+}
+
+/// Persisted refresh tokens (stored hashed). Enables revocation and rotation.
+model RefreshToken {
+  id        String    @id @default(cuid())
+  /// SHA-256 hash of the raw refresh token (never store plaintext).
+  tokenHash String    @unique @map("token_hash")
+  userId    String    @map("user_id")
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+/// Chat container for either a 1:1 DM or a multi-member group.
+model Conversation {
+  id        String           @id @default(cuid())
+  type      ConversationType
+  /// Display name for GROUP; null for DIRECT (clients derive name from peer).
+  name      String?
+  createdAt DateTime         @default(now()) @map("created_at")
+  updatedAt DateTime         @updatedAt @map("updated_at")
+
+  members  ConversationMember[]
+  messages Message[]
+
+  @@index([type])
+  @@index([updatedAt])
+  @@map("conversations")
+}
+
+/// Join table: which users belong to which conversation.
+/// Holds membership metadata (joinedAt; later: role, lastReadAt, muted).
+model ConversationMember {
+  id             String   @id @default(cuid())
+  conversationId String   @map("conversation_id")
+  userId         String   @map("user_id")
+  joinedAt       DateTime @default(now()) @map("joined_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// Fast "is user in conversation?" and "list my conversations".
+  @@unique([conversationId, userId])
+  @@index([userId, conversationId])
+  @@map("conversation_members")
+}
+
+/// Chat message. REST/socket send APIs land in Phase 3; schema is ready now.
+model Message {
+  id             String   @id @default(cuid())
+  conversationId String   @map("conversation_id")
+  senderId       String   @map("sender_id")
+  content        String
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User         @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+
+  /// Primary path for paginated history: WHERE conversation_id = ? ORDER BY created_at.
+  @@index([conversationId, createdAt])
+  @@index([senderId])
+  @@map("messages")
+}

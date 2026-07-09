@@ -1,0 +1,33 @@
+{
+  "name": "real-time-chat-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Production-ready real-time chat platform (Discord/Slack style)",
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "pnpm -r --parallel --filter @chat/server --filter @chat/web dev",
+    "dev:server": "pnpm --filter @chat/server dev",
+    "dev:server:a": "pnpm --filter @chat/server dev:a",
+    "dev:server:b": "pnpm --filter @chat/server dev:b",
+    "dev:web": "pnpm --filter @chat/web dev",
+    "verify:scaling": "pnpm --filter @chat/server verify:scaling",
+    "test": "pnpm --filter @chat/server test",
+    "build": "pnpm --filter @chat/shared build && pnpm --filter @chat/database build && pnpm --filter @chat/server build && pnpm --filter @chat/web build",
+    "build:packages": "pnpm --filter @chat/shared build && pnpm --filter @chat/database build",
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm -r typecheck",
+    "db:generate": "pnpm --filter @chat/database generate",
+    "db:migrate": "pnpm --filter @chat/database migrate:dev",
+    "db:migrate:deploy": "pnpm --filter @chat/database migrate:deploy",
+    "db:studio": "pnpm --filter @chat/database studio",
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f",
+    "docker:build:server": "docker build -t chat-server .",
+
+    "postinstall": "pnpm db:generate && pnpm build:packages"
+  }
+}

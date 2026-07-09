@@ -1,0 +1,57 @@
+# Local infrastructure for horizontal scaling.
+# App processes run on the host (or multiple hosts) and share these services.
+#
+#   pnpm docker:up
+#   pnpm dev:server:a   # :4000
+#   pnpm dev:server:b   # :4001
+#   pnpm verify:scaling
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: chat-postgres
+    restart: unless-stopped
+    # Host 5433 → container 5432.
+    # Avoids clashing with a local Windows/macOS PostgreSQL install on :5432
+    # (which causes Prisma P1000 auth failures with user "chat").
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_USER: chat
+      POSTGRES_PASSWORD: chat
+      POSTGRES_DB: chat_app
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chat -d chat_app"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - chat-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: chat-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    # AOF persistence; used for Socket.io adapter pub/sub, presence, typing TTLs.
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - chat-net
+
+networks:
+  chat-net:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:

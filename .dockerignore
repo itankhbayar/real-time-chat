@@ -1,0 +1,35 @@
+# Git / IDE
+.git
+.github
+.vscode
+.idea
+**/.DS_Store
+
+# Dependencies & build outputs (rebuilt in image)
+**/node_modules
+**/.pnpm-store
+**/dist
+**/.next
+**/coverage
+**/*.tsbuildinfo
+
+# Env & secrets — never bake into images
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env*.example
+
+# Docs / planning / frontend not needed in API image
+docs
+Claude.md
+apps/web
+**/*.md
+!packages/database/prisma/**/*
+
+# Tests
+**/tests
+**/vitest.config.ts
+**/*.test.ts
+
+# Local infra
+docker-compose.yml
