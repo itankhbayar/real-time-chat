@@ -18,8 +18,11 @@ export default function RegisterPage() {
   }, [hydrated, accessToken, router]);
 
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center px-4 py-12">
-      <Link href="/" className="mb-8 text-sm text-slate-400 hover:text-slate-200">
+    <main className="flex min-h-dvh flex-col items-center justify-center px-4 py-8 safe-pt safe-pb sm:py-12">
+      <Link
+        href="/"
+        className="mb-6 text-sm text-slate-400 hover:text-slate-200 sm:mb-8"
+      >
         Real-Time Chat
       </Link>
       <AuthForm mode="register" />

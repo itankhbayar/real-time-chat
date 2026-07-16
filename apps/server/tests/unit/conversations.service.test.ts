@@ -11,6 +11,8 @@ describe("ConversationsService", () => {
     listForUser: vi.fn(),
     createDirect: vi.fn(),
     createGroup: vi.fn(),
+    advanceLastReadAt: vi.fn(),
+    countUnreadByConversation: vi.fn(),
   };
 
   let service: ConversationsService;
@@ -18,6 +20,7 @@ describe("ConversationsService", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     service = new ConversationsService(repo);
+    vi.mocked(repo.countUnreadByConversation).mockResolvedValue(new Map());
   });
 
   it("rejects direct conversation with self", async () => {
@@ -56,6 +59,7 @@ describe("ConversationsService", () => {
           conversationId: "c1",
           userId: "user_1",
           joinedAt: now,
+          lastReadAt: null,
           user: {
             id: "user_1",
             name: "A",
@@ -71,6 +75,7 @@ describe("ConversationsService", () => {
           conversationId: "c1",
           userId: "user_2",
           joinedAt: now,
+          lastReadAt: null,
           user: {
             id: "user_2",
             name: "B",
@@ -88,9 +93,38 @@ describe("ConversationsService", () => {
       existing.members[1]!.user,
     );
     vi.mocked(repo.findDirectBetweenUsers).mockResolvedValue(existing);
+    vi.mocked(repo.countUnreadByConversation).mockResolvedValue(
+      new Map([["c1", 0]]),
+    );
 
     const result = await service.createDirect("user_1", { userId: "user_2" });
     expect(result.id).toBe("c1");
+    expect(result.unreadCount).toBe(0);
+    expect(result.lastMessage).toBeNull();
+    expect(result.members[0]?.lastReadAt).toBeNull();
     expect(repo.createDirect).not.toHaveBeenCalled();
+  });
+
+  it("marks conversation as read", async () => {
+    const now = new Date();
+    vi.mocked(repo.findMembership).mockResolvedValue({
+      id: "m1",
+      conversationId: "c1",
+      userId: "user_1",
+      joinedAt: now,
+      lastReadAt: null,
+    });
+    vi.mocked(repo.advanceLastReadAt).mockResolvedValue({
+      id: "m1",
+      conversationId: "c1",
+      userId: "user_1",
+      joinedAt: now,
+      lastReadAt: now,
+    });
+
+    const result = await service.markRead("c1", "user_1", {});
+    expect(result.conversationId).toBe("c1");
+    expect(result.userId).toBe("user_1");
+    expect(result.lastReadAt).toBe(now.toISOString());
   });
 });

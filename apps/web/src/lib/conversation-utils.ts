@@ -26,6 +26,29 @@ export function getConversationPeer(
   );
 }
 
+/** Other members' display names for group subtitles (excludes viewer). */
+export function getGroupMemberNames(
+  conversation: ConversationDto,
+  currentUserId: string,
+  limit = 3,
+): string {
+  const names = conversation.members
+    .filter((m) => m.userId !== currentUserId)
+    .map((m) => m.user.name)
+    .filter(Boolean);
+
+  if (names.length === 0) {
+    return `${conversation.members.length} members`;
+  }
+
+  if (names.length <= limit) {
+    return names.join(", ");
+  }
+
+  const shown = names.slice(0, limit).join(", ");
+  return `${shown} +${names.length - limit}`;
+}
+
 export function getConversationInitials(title: string): string {
   const parts = title.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "?";
@@ -36,4 +59,24 @@ export function getConversationInitials(title: string): string {
   const a = parts[0]?.[0] ?? "";
   const b = parts[1]?.[0] ?? "";
   return `${a}${b}`.toUpperCase();
+}
+
+/**
+ * Whether at least one other member has read up to this message timestamp.
+ * Used for "Seen" on the sender's own messages.
+ */
+export function isMessageSeenByOthers(
+  conversation: ConversationDto | null | undefined,
+  messageCreatedAt: string,
+  senderId: string,
+): boolean {
+  if (!conversation) return false;
+  const messageTime = new Date(messageCreatedAt).getTime();
+  if (Number.isNaN(messageTime)) return false;
+
+  return conversation.members.some((member) => {
+    if (member.userId === senderId) return false;
+    if (!member.lastReadAt) return false;
+    return new Date(member.lastReadAt).getTime() >= messageTime;
+  });
 }

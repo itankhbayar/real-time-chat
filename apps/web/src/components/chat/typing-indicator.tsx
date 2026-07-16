@@ -11,7 +11,7 @@ export function TypingIndicator({ conversation }: TypingIndicatorProps) {
   const typerIds = useTypingUsers(conversation?.id ?? null);
 
   if (!conversation || typerIds.length === 0) {
-    return <div className="h-5 px-4" />;
+    return <div className="h-4 shrink-0 sm:h-5" />;
   }
 
   const names = typerIds
@@ -31,7 +31,7 @@ export function TypingIndicator({ conversation }: TypingIndicatorProps) {
   }
 
   return (
-    <div className="flex h-5 items-center gap-2 px-4 text-xs text-slate-400">
+    <div className="mx-auto flex h-5 w-full max-w-3xl shrink-0 items-center justify-start gap-2 px-3 text-xs text-slate-400 sm:px-6 md:px-8">
       <span className="flex gap-0.5">
         <span className="h-1 w-1 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.2s]" />
         <span className="h-1 w-1 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.1s]" />

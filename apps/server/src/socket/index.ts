@@ -6,6 +6,7 @@ import {
 } from "./conversation";
 import { setSocketServer } from "./io";
 import { registerMessageHandlers } from "./message";
+import { registerReadHandlers } from "./read";
 import {
   clearTypingOnDisconnect,
   registerTypingHandlers,
@@ -65,6 +66,7 @@ async function onConnection(
 
   registerConversationHandlers(socket);
   registerMessageHandlers(io, socket);
+  registerReadHandlers(io, socket);
   registerTypingHandlers(io, socket);
 
   socket.on("disconnect", (reason) => {

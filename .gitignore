@@ -46,3 +46,12 @@ packages/database/prisma/*.db-journal
 *.pem
 .turbo
 .cache
+
+# Local chat uploads (dev disk storage)
+uploads
+apps/server/uploads
+
+# Local scratch / vendor dumps
+puppeteer-core-*.tgz
+tmp-*.mjs
+

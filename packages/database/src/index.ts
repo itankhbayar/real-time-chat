@@ -31,4 +31,4 @@ export type {
   Message,
   Prisma,
 } from "@prisma/client";
-export { ConversationType } from "@prisma/client";
+export { ConversationType, MessageType } from "@prisma/client";

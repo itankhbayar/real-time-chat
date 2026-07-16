@@ -25,9 +25,26 @@ export const conversationIdParamSchema = z.object({
   id: z.string().min(1, "Conversation id is required"),
 });
 
+/**
+ * Mark conversation as read up to "now" (or optional ISO timestamp).
+ * Server only advances lastReadAt forward.
+ */
+export const markConversationReadSchema = z
+  .object({
+    readAt: z.string().datetime().optional(),
+  })
+  .default({});
+
+export const socketConversationReadSchema = z.object({
+  conversationId: z.string().min(1, "conversationId is required"),
+});
+
 export type CreateDirectConversationInput = z.infer<
   typeof createDirectConversationSchema
 >;
 export type CreateGroupConversationInput = z.infer<
   typeof createGroupConversationSchema
+>;
+export type MarkConversationReadInput = z.infer<
+  typeof markConversationReadSchema
 >;

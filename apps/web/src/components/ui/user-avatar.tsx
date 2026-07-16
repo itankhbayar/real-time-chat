@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { getConversationInitials } from "@/lib/conversation-utils";
 
 type UserAvatarProps = {
@@ -13,7 +14,7 @@ type UserAvatarProps = {
 const sizeClass = {
   sm: "h-8 w-8 text-xs",
   md: "h-10 w-10 text-sm",
-  lg: "h-12 w-12 text-base",
+  lg: "h-14 w-14 text-lg",
 } as const;
 
 const statusSize = {
@@ -29,13 +30,18 @@ export function UserAvatar({
   size = "md",
   showStatus = false,
 }: UserAvatarProps) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const showImage = Boolean(avatarUrl) && !imgFailed;
+
   return (
     <div className="relative shrink-0">
-      {avatarUrl ? (
+      {showImage ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={avatarUrl}
+          key={avatarUrl ?? "none"}
+          src={avatarUrl!}
           alt={name}
+          onError={() => setImgFailed(true)}
           className={`${sizeClass[size]} rounded-full object-cover`}
         />
       ) : (

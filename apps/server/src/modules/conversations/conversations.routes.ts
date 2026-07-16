@@ -5,6 +5,8 @@ import {
   createDirectConversationSchema,
   createGroupConversationSchema,
   listMessagesQuerySchema,
+  markConversationReadSchema,
+  searchMessagesQuerySchema,
 } from "@chat/shared";
 import { requireAuth } from "../../middleware/auth.middleware";
 import { validate } from "../../middleware/validate";
@@ -46,6 +48,19 @@ conversationsRouter.get(
 );
 
 /**
+ * GET /api/conversations/:id/messages/search?q=&limit=
+ * Must be registered before /:id/messages.
+ */
+conversationsRouter.get(
+  "/:id/messages/search",
+  validate(conversationMessagesParamsSchema, "params"),
+  validate(searchMessagesQuerySchema, "query"),
+  asyncHandler((req, res) =>
+    messagesController.searchInConversation(req, res),
+  ),
+);
+
+/**
  * GET /api/conversations/:id/messages?cursor=&limit=
  * Cursor pagination, newest first. Registered before /:id.
  */
@@ -54,6 +69,17 @@ conversationsRouter.get(
   validate(conversationMessagesParamsSchema, "params"),
   validate(listMessagesQuerySchema, "query"),
   asyncHandler((req, res) => messagesController.listByConversation(req, res)),
+);
+
+/**
+ * POST /api/conversations/:id/read
+ * Marks the conversation read for the current user (advances lastReadAt).
+ */
+conversationsRouter.post(
+  "/:id/read",
+  validate(conversationIdParamSchema, "params"),
+  validate(markConversationReadSchema),
+  asyncHandler((req, res) => conversationsController.markRead(req, res)),
 );
 
 /**

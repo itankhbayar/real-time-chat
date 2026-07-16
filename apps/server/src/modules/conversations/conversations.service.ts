@@ -1,7 +1,9 @@
 import type {
   ConversationDto,
+  ConversationReadDto,
   CreateDirectConversationInput,
   CreateGroupConversationInput,
+  MarkConversationReadInput,
 } from "@chat/shared";
 import { AppError } from "../../utils/app-error";
 import { toConversationDto } from "../../utils/conversation-mapper";
@@ -9,6 +11,7 @@ import { usersRepository } from "../users/users.repository";
 import {
   conversationsRepository,
   type ConversationsRepository,
+  type ConversationWithMembers,
 } from "./conversations.repository";
 
 export class ConversationsService {
@@ -34,14 +37,14 @@ export class ConversationsService {
       input.userId,
     );
     if (existing) {
-      return toConversationDto(existing);
+      return this.toDtoWithUnread(existing, currentUserId);
     }
 
     const created = await this.repo.createDirect({
       creatorId: currentUserId,
       otherUserId: input.userId,
     });
-    return toConversationDto(created);
+    return this.toDtoWithUnread(created, currentUserId);
   }
 
   async createGroup(
@@ -67,13 +70,19 @@ export class ConversationsService {
       name: input.name,
       memberUserIds,
     });
-
-    return toConversationDto(created);
+    return this.toDtoWithUnread(created, currentUserId);
   }
 
   async listForUser(userId: string): Promise<ConversationDto[]> {
     const conversations = await this.repo.listForUser(userId);
-    return conversations.map(toConversationDto);
+    const unreadMap = await this.repo.countUnreadByConversation(
+      userId,
+      conversations.map((c) => c.id),
+    );
+
+    return conversations.map((c) =>
+      toConversationDto(c, unreadMap.get(c.id) ?? 0),
+    );
   }
 
   async getByIdForUser(
@@ -91,7 +100,53 @@ export class ConversationsService {
       throw AppError.forbidden("You are not a member of this conversation");
     }
 
-    return toConversationDto(conversation);
+    return this.toDtoWithUnread(conversation, userId);
+  }
+
+  /**
+   * Mark conversation read for the user. Only advances lastReadAt.
+   * Callers emit socket `conversation:read_update` after this returns.
+   */
+  async markRead(
+    conversationId: string,
+    userId: string,
+    input: MarkConversationReadInput = {},
+  ): Promise<ConversationReadDto> {
+    const membership = await this.repo.findMembership(conversationId, userId);
+    if (!membership) {
+      throw AppError.forbidden("You are not a member of this conversation");
+    }
+
+    const readAt = input.readAt ? new Date(input.readAt) : new Date();
+    if (Number.isNaN(readAt.getTime())) {
+      throw AppError.validation("Invalid readAt timestamp");
+    }
+
+    const updated = await this.repo.advanceLastReadAt({
+      conversationId,
+      userId,
+      readAt,
+    });
+
+    if (!updated) {
+      throw AppError.forbidden("You are not a member of this conversation");
+    }
+
+    return {
+      conversationId,
+      userId,
+      lastReadAt: (updated.lastReadAt ?? readAt).toISOString(),
+    };
+  }
+
+  private async toDtoWithUnread(
+    conversation: ConversationWithMembers,
+    viewerId: string,
+  ): Promise<ConversationDto> {
+    const unreadMap = await this.repo.countUnreadByConversation(viewerId, [
+      conversation.id,
+    ]);
+    return toConversationDto(conversation, unreadMap.get(conversation.id) ?? 0);
   }
 }
 

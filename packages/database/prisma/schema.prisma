@@ -15,6 +15,12 @@ enum ConversationType {
   GROUP
 }
 
+enum MessageType {
+  TEXT
+  IMAGE
+  FILE
+}
+
 /// Application user. Password is bcrypt-hashed; never expose in API responses.
 model User {
   id        String   @id @default(cuid())
@@ -29,6 +35,7 @@ model User {
   refreshTokens         RefreshToken[]
   conversationMembers   ConversationMember[]
   messages              Message[]            @relation("MessageSender")
+  hiddenMessages        MessageHide[]
 
   @@index([name])
   @@map("users")
@@ -69,12 +76,15 @@ model Conversation {
 }
 
 /// Join table: which users belong to which conversation.
-/// Holds membership metadata (joinedAt; later: role, lastReadAt, muted).
+/// Holds membership metadata (joinedAt, lastReadAt; later: role, muted).
 model ConversationMember {
-  id             String   @id @default(cuid())
-  conversationId String   @map("conversation_id")
-  userId         String   @map("user_id")
-  joinedAt       DateTime @default(now()) @map("joined_at")
+  id             String    @id @default(cuid())
+  conversationId String    @map("conversation_id")
+  userId         String    @map("user_id")
+  joinedAt       DateTime  @default(now()) @map("joined_at")
+  /// Cursor for read receipts + unread. Null = never opened / never marked read.
+  /// Unread = messages from others with createdAt > lastReadAt (or all if null).
+  lastReadAt     DateTime? @map("last_read_at")
 
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -85,20 +95,47 @@ model ConversationMember {
   @@map("conversation_members")
 }
 
-/// Chat message. REST/socket send APIs land in Phase 3; schema is ready now.
+/// Chat message — text and/or a single attachment (image or file).
 model Message {
-  id             String   @id @default(cuid())
-  conversationId String   @map("conversation_id")
-  senderId       String   @map("sender_id")
-  content        String
-  createdAt      DateTime @default(now()) @map("created_at")
-  updatedAt      DateTime @updatedAt @map("updated_at")
+  id             String      @id @default(cuid())
+  conversationId String      @map("conversation_id")
+  senderId       String      @map("sender_id")
+  /// Caption / text body. May be empty when the message is attachment-only.
+  content        String      @default("")
+  type           MessageType @default(TEXT)
+  /// Public path or URL for the attachment (e.g. /uploads/…).
+  attachmentUrl  String?     @map("attachment_url")
+  attachmentName String?     @map("attachment_name")
+  attachmentMime String?     @map("attachment_mime")
+  attachmentSize Int?        @map("attachment_size")
+  /// Set when the sender edits the text/caption.
+  editedAt       DateTime?   @map("edited_at")
+  /// Soft-delete: message stays in history as a tombstone for everyone.
+  deletedAt      DateTime?   @map("deleted_at")
+  createdAt      DateTime    @default(now()) @map("created_at")
+  updatedAt      DateTime    @updatedAt @map("updated_at")
 
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   sender       User         @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  hides        MessageHide[]
 
   /// Primary path for paginated history: WHERE conversation_id = ? ORDER BY created_at.
   @@index([conversationId, createdAt])
   @@index([senderId])
   @@map("messages")
+}
+
+/// Per-user "delete for me" — message hidden only for this user.
+model MessageHide {
+  id        String   @id @default(cuid())
+  messageId String   @map("message_id")
+  userId    String   @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+  @@index([userId])
+  @@map("message_hides")
 }

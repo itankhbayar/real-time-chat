@@ -1,8 +1,11 @@
 import { io, type Socket } from "socket.io-client";
 import {
   SocketEvent,
+  type CreateMessageInput,
   type MessageDto,
   type SocketAck,
+  type SocketConversationReadBroadcast,
+  type SocketMessageDeletedBroadcast,
   type SocketPresenceBroadcast,
   type SocketTypingBroadcast,
 } from "@chat/shared";
@@ -11,13 +14,15 @@ import { SOCKET_URL } from "./config";
 export type SocketStatus = "disconnected" | "connecting" | "connected";
 
 type MessageNewHandler = (message: MessageDto) => void;
+type MessageUpdatedHandler = (message: MessageDto) => void;
+type MessageDeletedHandler = (payload: SocketMessageDeletedBroadcast) => void;
 type TypingHandler = (payload: SocketTypingBroadcast) => void;
 type PresenceHandler = (payload: SocketPresenceBroadcast) => void;
+type ReadUpdateHandler = (payload: SocketConversationReadBroadcast) => void;
 type StatusHandler = (status: SocketStatus) => void;
 
 /**
- * Singleton Socket.io client with auto-reconnect (library default + explicit options).
- * Event handlers are registered once; consumers subscribe via on*.
+ * Singleton Socket.io client with auto-reconnect.
  */
 class SocketClient {
   private socket: Socket | null = null;
@@ -25,10 +30,13 @@ class SocketClient {
   private status: SocketStatus = "disconnected";
 
   private readonly messageHandlers = new Set<MessageNewHandler>();
+  private readonly messageUpdatedHandlers = new Set<MessageUpdatedHandler>();
+  private readonly messageDeletedHandlers = new Set<MessageDeletedHandler>();
   private readonly typingStartHandlers = new Set<TypingHandler>();
   private readonly typingStopHandlers = new Set<TypingHandler>();
   private readonly onlineHandlers = new Set<PresenceHandler>();
   private readonly offlineHandlers = new Set<PresenceHandler>();
+  private readonly readUpdateHandlers = new Set<ReadUpdateHandler>();
   private readonly statusHandlers = new Set<StatusHandler>();
 
   connect(accessToken: string): void {
@@ -54,7 +62,6 @@ class SocketClient {
     this.socket.on("connect", () => this.setStatus("connected"));
     this.socket.on("disconnect", () => this.setStatus("disconnected"));
     this.socket.on("connect_error", () => {
-      // Stay "connecting" while reconnection attempts continue.
       if (!this.socket?.connected) {
         this.setStatus("connecting");
       }
@@ -63,6 +70,17 @@ class SocketClient {
     this.socket.on(SocketEvent.MESSAGE_NEW, (message: MessageDto) => {
       for (const handler of this.messageHandlers) handler(message);
     });
+
+    this.socket.on(SocketEvent.MESSAGE_UPDATED, (message: MessageDto) => {
+      for (const handler of this.messageUpdatedHandlers) handler(message);
+    });
+
+    this.socket.on(
+      SocketEvent.MESSAGE_DELETED,
+      (payload: SocketMessageDeletedBroadcast) => {
+        for (const handler of this.messageDeletedHandlers) handler(payload);
+      },
+    );
 
     this.socket.on(
       SocketEvent.TYPING_START_BROADCAST,
@@ -91,6 +109,13 @@ class SocketClient {
         for (const handler of this.offlineHandlers) handler(payload);
       },
     );
+
+    this.socket.on(
+      SocketEvent.CONVERSATION_READ_UPDATE,
+      (payload: SocketConversationReadBroadcast) => {
+        for (const handler of this.readUpdateHandlers) handler(payload);
+      },
+    );
   }
 
   disconnect(): void {
@@ -117,6 +142,16 @@ class SocketClient {
     return () => this.messageHandlers.delete(handler);
   }
 
+  onMessageUpdated(handler: MessageUpdatedHandler): () => void {
+    this.messageUpdatedHandlers.add(handler);
+    return () => this.messageUpdatedHandlers.delete(handler);
+  }
+
+  onMessageDeleted(handler: MessageDeletedHandler): () => void {
+    this.messageDeletedHandlers.add(handler);
+    return () => this.messageDeletedHandlers.delete(handler);
+  }
+
   onTypingStart(handler: TypingHandler): () => void {
     this.typingStartHandlers.add(handler);
     return () => this.typingStartHandlers.delete(handler);
@@ -137,8 +172,14 @@ class SocketClient {
     return () => this.offlineHandlers.delete(handler);
   }
 
-  sendMessage(
-    payload: { conversationId: string; content: string },
+  onConversationReadUpdate(handler: ReadUpdateHandler): () => void {
+    this.readUpdateHandlers.add(handler);
+    return () => this.readUpdateHandlers.delete(handler);
+  }
+
+  private emitWithAck(
+    event: string,
+    payload: unknown,
   ): Promise<MessageDto> {
     return new Promise((resolve, reject) => {
       if (!this.socket?.connected) {
@@ -146,18 +187,93 @@ class SocketClient {
         return;
       }
 
-      this.socket.emit(
-        SocketEvent.MESSAGE_SEND,
-        payload,
-        (ack: SocketAck<{ message: MessageDto }>) => {
-          if (ack.success) {
-            resolve(ack.data.message);
-          } else {
-            reject(new Error(ack.message || "Failed to send message"));
-          }
-        },
-      );
+      this.socket
+        .timeout(12_000)
+        .emit(
+          event,
+          payload,
+          (err: Error | null, ack?: SocketAck<{ message: MessageDto }>) => {
+            if (err) {
+              reject(new Error("Request timed out — try again"));
+              return;
+            }
+            if (!ack) {
+              reject(new Error("No response from server"));
+              return;
+            }
+            if (ack.success) {
+              resolve(ack.data.message);
+            } else {
+              reject(new Error(ack.message || "Request failed"));
+            }
+          },
+        );
     });
+  }
+
+  sendMessage(payload: CreateMessageInput): Promise<MessageDto> {
+    return this.emitWithAck(SocketEvent.MESSAGE_SEND, payload);
+  }
+
+  editMessage(messageId: string, content: string): Promise<MessageDto> {
+    return this.emitWithAck(SocketEvent.MESSAGE_EDIT, {
+      messageId,
+      content,
+    });
+  }
+
+  deleteMessage(
+    messageId: string,
+    scope: "me" | "everyone" = "everyone",
+  ): Promise<
+    | { scope: "everyone"; message: MessageDto }
+    | { scope: "me"; hidden: { id: string; conversationId: string; scope: "me" } }
+  > {
+    return new Promise((resolve, reject) => {
+      if (!this.socket?.connected) {
+        reject(new Error("Socket is not connected"));
+        return;
+      }
+
+      this.socket
+        .timeout(12_000)
+        .emit(
+          SocketEvent.MESSAGE_DELETE,
+          { messageId, scope },
+          (
+            err: Error | null,
+            ack?: SocketAck<
+              | { scope: "everyone"; message: MessageDto }
+              | {
+                  scope: "me";
+                  hidden: {
+                    id: string;
+                    conversationId: string;
+                    scope: "me";
+                  };
+                }
+            >,
+          ) => {
+            if (err) {
+              reject(new Error("Request timed out — try again"));
+              return;
+            }
+            if (!ack) {
+              reject(new Error("No response from server"));
+              return;
+            }
+            if (ack.success) {
+              resolve(ack.data);
+            } else {
+              reject(new Error(ack.message || "Request failed"));
+            }
+          },
+        );
+    });
+  }
+
+  markConversationRead(conversationId: string): void {
+    this.socket?.emit(SocketEvent.CONVERSATION_READ, { conversationId });
   }
 
   startTyping(conversationId: string): void {

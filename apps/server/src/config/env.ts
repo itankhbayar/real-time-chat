@@ -49,6 +49,16 @@ const envSchema = z
     RATE_LIMIT_TYPING_WINDOW_SEC: z.coerce.number().int().positive().default(10),
     RATE_LIMIT_TYPING_MAX: z.coerce.number().int().positive().default(40),
 
+    /** Absolute or relative path for uploaded chat files (local disk). */
+    UPLOAD_DIR: z.string().default("uploads"),
+    /** Max upload size in bytes (default 10MB). */
+    MAX_UPLOAD_BYTES: z.coerce
+      .number()
+      .int()
+      .positive()
+      .max(50_000_000)
+      .default(10_000_000),
+
     LOG_LEVEL: z
       .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
       .default("info"),

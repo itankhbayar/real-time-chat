@@ -28,3 +28,20 @@ export function useCreateDirectConversation() {
     },
   });
 }
+
+export function useCreateGroupConversation() {
+  const queryClient = useQueryClient();
+  const setSelected = useUiStore((s) => s.setSelectedConversationId);
+  const setNewGroupOpen = useUiStore((s) => s.setNewGroupOpen);
+
+  return useMutation({
+    mutationFn: (payload: { name: string; memberIds: string[] }) =>
+      api.createGroup(payload),
+    onSuccess: (data) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversations });
+      socketClient.joinConversation(data.conversation.id);
+      setSelected(data.conversation.id);
+      setNewGroupOpen(false);
+    },
+  });
+}

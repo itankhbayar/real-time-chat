@@ -3,9 +3,11 @@ import type {
   ConversationDto,
   CreateDirectConversationInput,
   CreateGroupConversationInput,
+  MarkConversationReadInput,
 } from "@chat/shared";
 import { sendSuccess } from "../../utils/api-response";
 import { AppError } from "../../utils/app-error";
+import { emitConversationReadUpdate } from "../../socket/emitters";
 import { syncMembersIntoConversationRoom } from "../../socket/room-sync";
 import { conversationsService } from "./conversations.service";
 
@@ -37,6 +39,15 @@ export class ConversationsController {
     const { id } = req.params as { id: string };
     const conversation = await conversationsService.getByIdForUser(id, userId);
     sendSuccess(res, { conversation });
+  }
+
+  async markRead(req: Request, res: Response): Promise<void> {
+    const userId = requireUserId(req);
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as MarkConversationReadInput;
+    const result = await conversationsService.markRead(id, userId, body);
+    emitConversationReadUpdate(result);
+    sendSuccess(res, { read: result });
   }
 }
 

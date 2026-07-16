@@ -2,13 +2,18 @@
 
 import { useEffect, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { ConversationDto, MessageDto } from "@chat/shared";
+import type {
+  ConversationDto,
+  MessageDto,
+  SocketConversationReadBroadcast,
+} from "@chat/shared";
 import { queryKeys } from "@/lib/query-keys";
 import type { ChatMessage } from "@/lib/message-utils";
 import { socketClient } from "@/lib/socket";
 import { useAuthStore } from "@/stores/auth-store";
 import { usePresenceStore } from "@/stores/presence-store";
 import { useTypingStore } from "@/stores/typing-store";
+import { useUiStore } from "@/stores/ui-store";
 import type { InfiniteData } from "@tanstack/react-query";
 
 type MessagesPage = {
@@ -38,7 +43,16 @@ export function SocketBridge({ children }: { children: ReactNode }) {
 
     const unsubMessage = socketClient.onMessageNew((message) => {
       mergeIncomingMessage(queryClient, message, userId);
-      bumpConversationUpdatedAt(queryClient, message);
+      bumpConversationOnNewMessage(queryClient, message, userId);
+    });
+
+    const unsubUpdated = socketClient.onMessageUpdated((message) => {
+      applyMessageUpdate(queryClient, message);
+    });
+
+    const unsubDeleted = socketClient.onMessageDeleted((payload) => {
+      // MESSAGE_UPDATED already carries the tombstone; keep as safety net.
+      applyMessageDelete(queryClient, payload.id, payload.conversationId, payload.deletedAt);
     });
 
     const unsubTypingStart = socketClient.onTypingStart((payload) => {
@@ -58,12 +72,19 @@ export function SocketBridge({ children }: { children: ReactNode }) {
       usePresenceStore.getState().setOffline(payload.userId);
     });
 
+    const unsubRead = socketClient.onConversationReadUpdate((payload) => {
+      applyReadUpdate(queryClient, payload, userId);
+    });
+
     return () => {
       unsubMessage();
+      unsubUpdated();
+      unsubDeleted();
       unsubTypingStart();
       unsubTypingStop();
       unsubOnline();
       unsubOffline();
+      unsubRead();
       socketClient.disconnect();
     };
   }, [accessToken, queryClient, userId]);
@@ -168,24 +189,164 @@ function mergeIncomingMessage(
   );
 }
 
-function bumpConversationUpdatedAt(
+function bumpConversationOnNewMessage(
   queryClient: ReturnType<typeof useQueryClient>,
   message: MessageDto,
+  currentUserId: string | undefined,
 ): void {
+  const selectedId = useUiStore.getState().selectedConversationId;
+  const isFromOther =
+    Boolean(currentUserId) && message.sender.id !== currentUserId;
+  const isViewing = selectedId === message.conversationId;
+
+  // If the user is actively viewing this chat, mark read immediately.
+  if (isFromOther && isViewing) {
+    socketClient.markConversationRead(message.conversationId);
+  }
+
   queryClient.setQueryData<{ conversations: ConversationDto[] }>(
     queryKeys.conversations,
     (existing) => {
       if (!existing) return existing;
-      const conversations = existing.conversations.map((c) =>
-        c.id === message.conversationId
-          ? { ...c, updatedAt: message.createdAt }
-          : c,
-      );
+      const conversations = existing.conversations.map((c) => {
+        if (c.id !== message.conversationId) return c;
+
+        let unreadCount = c.unreadCount;
+        if (isFromOther) {
+          unreadCount = isViewing ? 0 : (c.unreadCount ?? 0) + 1;
+        }
+
+        return {
+          ...c,
+          updatedAt: message.createdAt,
+          unreadCount,
+          lastMessage: message,
+        };
+      });
       conversations.sort(
         (a, b) =>
           new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
       );
       return { conversations };
+    },
+  );
+}
+
+function applyReadUpdate(
+  queryClient: ReturnType<typeof useQueryClient>,
+  payload: SocketConversationReadBroadcast,
+  currentUserId: string | undefined,
+): void {
+  queryClient.setQueryData<{ conversations: ConversationDto[] }>(
+    queryKeys.conversations,
+    (existing) => {
+      if (!existing) return existing;
+
+      return {
+        conversations: existing.conversations.map((c) => {
+          if (c.id !== payload.conversationId) return c;
+
+          const members = c.members.map((m) =>
+            m.userId === payload.userId
+              ? { ...m, lastReadAt: payload.lastReadAt }
+              : m,
+          );
+
+          // Viewer marked this chat read → clear their badge.
+          const unreadCount =
+            payload.userId === currentUserId ? 0 : c.unreadCount;
+
+          return { ...c, members, unreadCount };
+        }),
+      };
+    },
+  );
+}
+
+function applyMessageUpdate(
+  queryClient: ReturnType<typeof useQueryClient>,
+  message: MessageDto,
+): void {
+  queryClient.setQueryData<InfiniteData<MessagesPage>>(
+    queryKeys.messages(message.conversationId),
+    (existing) => {
+      if (!existing) return existing;
+      return {
+        ...existing,
+        pages: existing.pages.map((page) => ({
+          ...page,
+          messages: page.messages.map((m) =>
+            m.id === message.id
+              ? { ...message, clientId: m.clientId, status: "sent" as const }
+              : m,
+          ),
+        })),
+      };
+    },
+  );
+
+  queryClient.setQueryData<{ conversations: ConversationDto[] }>(
+    queryKeys.conversations,
+    (existing) => {
+      if (!existing) return existing;
+      return {
+        conversations: existing.conversations.map((c) => {
+          if (c.id !== message.conversationId) return c;
+          if (c.lastMessage?.id !== message.id) return c;
+          if (message.deletedAt) {
+            return { ...c, lastMessage: null };
+          }
+          return { ...c, lastMessage: message };
+        }),
+      };
+    },
+  );
+}
+
+function applyMessageDelete(
+  queryClient: ReturnType<typeof useQueryClient>,
+  messageId: string,
+  conversationId: string,
+  deletedAt: string,
+): void {
+  queryClient.setQueryData<InfiniteData<MessagesPage>>(
+    queryKeys.messages(conversationId),
+    (existing) => {
+      if (!existing) return existing;
+      return {
+        ...existing,
+        pages: existing.pages.map((page) => ({
+          ...page,
+          messages: page.messages.map((m) =>
+            m.id === messageId
+              ? {
+                  ...m,
+                  content: "",
+                  type: "TEXT" as const,
+                  attachmentUrl: null,
+                  attachmentName: null,
+                  attachmentMime: null,
+                  attachmentSize: null,
+                  deletedAt,
+                }
+              : m,
+          ),
+        })),
+      };
+    },
+  );
+
+  queryClient.setQueryData<{ conversations: ConversationDto[] }>(
+    queryKeys.conversations,
+    (existing) => {
+      if (!existing) return existing;
+      return {
+        conversations: existing.conversations.map((c) => {
+          if (c.id !== conversationId) return c;
+          if (c.lastMessage?.id !== messageId) return c;
+          return { ...c, lastMessage: null };
+        }),
+      };
     },
   );
 }

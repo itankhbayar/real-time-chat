@@ -26,19 +26,30 @@ export class UsersRepository {
 
   /**
    * Case-insensitive name/email search. Excludes the caller.
-   * Uses contains + mode: 'insensitive' (PostgreSQL).
+   * Uses contains + exact email match (PostgreSQL ILIKE).
    */
   async search(params: {
     query: string;
     limit: number;
     excludeUserId: string;
   }): Promise<User[]> {
+    // Strip paste artifacts that make contains-match fail silently.
+    const query = params.query
+      .normalize("NFKC")
+      .replace(/[\u200B-\u200D\uFEFF]/g, "")
+      .trim();
+
+    if (!query) {
+      return [];
+    }
+
     return prisma.user.findMany({
       where: {
         id: { not: params.excludeUserId },
         OR: [
-          { name: { contains: params.query, mode: "insensitive" } },
-          { email: { contains: params.query, mode: "insensitive" } },
+          { name: { contains: query, mode: "insensitive" } },
+          { email: { contains: query, mode: "insensitive" } },
+          { email: { equals: query, mode: "insensitive" } },
         ],
       },
       take: params.limit,

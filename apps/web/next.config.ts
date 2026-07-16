@@ -13,6 +13,8 @@ const API_PROXY_TARGET =
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   transpilePackages: ["@chat/shared"],
+  // Hide the Next.js "N" dev badge (bottom-left in development).
+  devIndicators: false,
   async rewrites() {
     return [
       {

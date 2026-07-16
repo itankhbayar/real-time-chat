@@ -4,18 +4,27 @@
 
 :root {
   color-scheme: dark;
+  /* Safe areas for notched phones (iOS home indicator, etc.) */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
 }
 
 html,
 body {
   height: 100%;
+  /* Prevent pull-to-refresh fighting chat scroll on some mobile browsers */
+  overscroll-behavior: none;
 }
 
 body {
   @apply bg-surface text-slate-100 antialiased;
+  /* Avoid horizontal overflow from full-bleed panels */
+  overflow-x: hidden;
 }
 
-/* Thin scrollbars for chat panes */
+/* Thin scrollbars for chat panes (desktop); mobile uses native overlay scroll */
 * {
   scrollbar-width: thin;
   scrollbar-color: #2a3544 transparent;
@@ -33,4 +42,31 @@ body {
 
 *::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/* Larger tap targets feel better on mobile without affecting desktop layout */
+@layer utilities {
+  .safe-pb {
+    padding-bottom: max(0.75rem, var(--safe-bottom));
+  }
+
+  .safe-pt {
+    padding-top: max(0px, var(--safe-top));
+  }
+
+  .safe-px {
+    padding-left: max(0px, var(--safe-left));
+    padding-right: max(0px, var(--safe-right));
+  }
+
+  /* iOS: 16px+ input font avoids auto-zoom on focus */
+  .input-touch {
+    font-size: 16px;
+  }
+
+  @media (min-width: 640px) {
+    .input-touch {
+      font-size: 0.875rem; /* text-sm */
+    }
+  }
 }

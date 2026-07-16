@@ -2,9 +2,12 @@ import type {
   ApiResponse,
   AuthResult,
   ConversationDto,
+  CreateMessageInput,
   MessageDto,
   MessageListDto,
+  MessageSearchDto,
   PublicUser,
+  UploadedFileDto,
 } from "@chat/shared";
 import { API_URL } from "./config";
 import {
@@ -30,6 +33,8 @@ type RequestOptions = RequestInit & {
   skipAuth?: boolean;
   /** Skip one-shot refresh retry (prevents loops). */
   skipRefreshRetry?: boolean;
+  /** When true, do not set Content-Type (browser sets multipart boundary). */
+  isFormData?: boolean;
 };
 
 let refreshInFlight: Promise<string | null> | null = null;
@@ -76,7 +81,14 @@ async function request<T>(
   path: string,
   options: RequestOptions = {},
 ): Promise<T> {
-  const { token, skipAuth, skipRefreshRetry, headers, ...rest } = options;
+  const {
+    token,
+    skipAuth,
+    skipRefreshRetry,
+    headers,
+    isFormData,
+    ...rest
+  } = options;
   const accessToken =
     token ?? (!skipAuth ? readStoredAuth()?.accessToken : null);
 
@@ -84,7 +96,7 @@ async function request<T>(
     ...rest,
     credentials: "include",
     headers: {
-      "Content-Type": "application/json",
+      ...(isFormData ? {} : { "Content-Type": "application/json" }),
       ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
       ...(headers ?? {}),
     },
@@ -173,10 +185,20 @@ export const api = {
 
   me: () => request<{ user: PublicUser }>("/api/auth/me"),
 
-  searchUsers: (q: string, limit = 20) =>
-    request<{ users: PublicUser[] }>(
-      `/api/users/search?q=${encodeURIComponent(q)}&limit=${limit}`,
-    ),
+  searchUsers: (q: string, limit = 20) => {
+    // Normalize paste artifacts (zero-width chars, odd spaces) that break contains-match.
+    const normalized = q
+      .normalize("NFKC")
+      .replace(/[\u200B-\u200D\uFEFF]/g, "")
+      .trim();
+    const params = new URLSearchParams({
+      q: normalized,
+      limit: String(limit),
+    });
+    return request<{ users: PublicUser[] }>(
+      `/api/users/search?${params.toString()}`,
+    );
+  },
 
   getUser: (id: string) =>
     request<{ user: PublicUser }>(`/api/users/${id}`),
@@ -205,6 +227,18 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  markConversationRead: (conversationId: string) =>
+    request<{
+      read: {
+        conversationId: string;
+        userId: string;
+        lastReadAt: string;
+      };
+    }>(`/api/conversations/${conversationId}/read`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+
   listMessages: (
     conversationId: string,
     params?: { cursor?: string; limit?: number },
@@ -218,11 +252,62 @@ export const api = {
     );
   },
 
-  sendMessage: (payload: { conversationId: string; content: string }) =>
+  searchMessagesInConversation: (
+    conversationId: string,
+    q: string,
+    limit = 30,
+  ) => {
+    const params = new URLSearchParams({
+      q: q.trim(),
+      limit: String(limit),
+    });
+    return request<MessageSearchDto>(
+      `/api/conversations/${conversationId}/messages/search?${params.toString()}`,
+    );
+  },
+
+  searchMessages: (q: string, limit = 30) => {
+    const params = new URLSearchParams({
+      q: q.trim(),
+      limit: String(limit),
+    });
+    return request<MessageSearchDto>(
+      `/api/messages/search?${params.toString()}`,
+    );
+  },
+
+  sendMessage: (payload: CreateMessageInput) =>
     request<{ message: MessageDto }>("/api/messages", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+
+  editMessage: (messageId: string, content: string) =>
+    request<{ message: MessageDto }>(`/api/messages/${messageId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ content }),
+    }),
+
+  deleteMessage: (
+    messageId: string,
+    scope: "me" | "everyone" = "everyone",
+  ) =>
+    request<
+      | { scope: "everyone"; message: MessageDto }
+      | { scope: "me"; hidden: { id: string; conversationId: string; scope: "me" } }
+    >(`/api/messages/${messageId}?scope=${scope}`, {
+      method: "DELETE",
+    }),
+
+  uploadFile: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<{ file: UploadedFileDto }>("/api/uploads", {
+      method: "POST",
+      body: form,
+      isFormData: true,
+    });
+  },
 };
 
 export function persistAuthResult(result: AuthResult): void {

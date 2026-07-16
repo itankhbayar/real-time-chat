@@ -9,6 +9,8 @@ import { authRouter } from "./modules/auth/auth.routes";
 import { usersRouter } from "./modules/users/users.routes";
 import { conversationsRouter } from "./modules/conversations/conversations.routes";
 import { messagesRouter } from "./modules/messages/messages.routes";
+import { uploadsRouter } from "./modules/uploads/uploads.routes";
+import { getUploadDir } from "./modules/uploads/upload.config";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler";
 import { sanitizeRequest } from "./middleware/sanitize";
 import { logger } from "./utils/logger";
@@ -23,6 +25,8 @@ export function createApp() {
     helmet({
       contentSecurityPolicy: env.NODE_ENV === "production" ? undefined : false,
       crossOriginResourcePolicy: { policy: "cross-origin" },
+      // Allow <img> from the web origin to load /uploads assets.
+      crossOriginEmbedderPolicy: false,
     }),
   );
 
@@ -89,11 +93,21 @@ export function createApp() {
     });
   });
 
+  // Chat media — public read; writes go through authenticated /api/uploads.
+  app.use(
+    "/uploads",
+    express.static(getUploadDir(), {
+      maxAge: env.NODE_ENV === "production" ? "7d" : 0,
+      fallthrough: false,
+    }),
+  );
+
   app.use("/api/health", healthRouter);
   app.use("/api/auth", authRouter);
   app.use("/api/users", usersRouter);
   app.use("/api/conversations", conversationsRouter);
   app.use("/api/messages", messagesRouter);
+  app.use("/api/uploads", uploadsRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
